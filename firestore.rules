@@ -1,0 +1,51 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'Admin';
+    }
+
+    function isOwnDoc(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Koleksi profil pengguna
+    match /users/{userId} {
+      // Profil sendiri selalu boleh dibaca; daftar pengguna kelas dibaca admin
+      allow read: if isOwnDoc(userId) || isAdmin();
+
+      // Pendaftaran akun baru dari aplikasi wajib role 'Mahasiswa'
+      allow create: if isOwnDoc(userId)
+        && request.resource.data.role == 'Mahasiswa';
+
+      // Pengguna hanya boleh memperbarui nama/NIM sendiri tanpa mengubah role/email
+      allow update: if isAdmin() || (
+        isOwnDoc(userId)
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.email == resource.data.email
+      );
+
+      allow delete: if isAdmin();
+    }
+
+    // Koleksi tugas kelas TI-3E
+    match /tasks/{taskId} {
+      allow read: if isSignedIn();
+      allow create, delete: if isAdmin();
+
+      // Admin boleh mengubah seluruh field tugas;
+      // Mahasiswa hanya boleh memperbarui array completedBy (checklist tugas sendiri)
+      allow update: if isAdmin() || (
+        isSignedIn()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['completedBy'])
+      );
+    }
+  }
+}
